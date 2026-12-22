@@ -145,7 +145,6 @@ def test_get_sheet_location():
         "solid biomass boiler steam": "inputs/technology_data_for_industrial_process_heat.xlsx",
         "solid biomass boiler steam CC": "inputs/technology_data_for_industrial_process_heat.xlsx",
         "biomass boiler": "inputs/technologydatafor_heating_installations_marts_2018.xlsx",
-        "electrolysis": "inputs/data_sheets_for_renewable_fuels.xlsx",
         "direct air capture": "inputs/technology_data_for_carbon_capture_transport_storage.xlsx",
         "biomass CHP capture": "inputs/technology_data_for_carbon_capture_transport_storage.xlsx",
         "biomass boiler capture": "inputs/technology_data_for_carbon_capture_transport_storage.xlsx",
@@ -162,8 +161,16 @@ def test_get_sheet_location():
         "waste CHP": "inputs/technology_data_for_el_and_dh.xlsx",
         "waste CHP CC": "inputs/technology_data_for_el_and_dh.xlsx",
         "biochar pyrolysis": "inputs/data_sheets_for_renewable_fuels.xlsx",
-        "electrolysis small": "inputs/data_sheets_for_renewable_fuels.xlsx",
         "biomethanation": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "AEC large": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "PEMEC large": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "SOEC large": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "AEC small": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "PEMEC small": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "SOEC small": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "methanation biogas": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "biomethanation GB": "inputs/data_sheets_for_renewable_fuels.xlsx",
+        "methanol from biogas": "Sheet not found",  # DEA v15 workbook, not loaded in this test
         "random tech": "Sheet not found",
     }
     dea_sheet_names_dict = copy.deepcopy(dea_sheet_names)
@@ -236,7 +243,6 @@ def test_get_data_from_dea(config):
         "solid biomass boiler steam": (7, 9),
         "solid biomass boiler steam CC": (7, 9),
         "biomass boiler": (6, 9),
-        "electrolysis": (7, 9),
         "direct air capture": (8, 9),
         "biomass CHP capture": (10, 9),
         "biomass boiler capture": (10, 9),
@@ -253,8 +259,16 @@ def test_get_data_from_dea(config):
         "waste CHP": (16, 9),
         "waste CHP CC": (16, 9),
         "biochar pyrolysis": (9, 9),
-        "electrolysis small": (7, 9),
         "biomethanation": (10, 9),
+        "AEC large": (11, 9),
+        "PEMEC large": (11, 9),
+        "SOEC large": (11, 9),
+        "AEC small": (11, 9),
+        "PEMEC small": (11, 9),
+        "SOEC small": (11, 9),
+        "methanation biogas": (9, 9),
+        "biomethanation GB": (10, 9),
+        "methanol from biogas": (0, 0),  # DEA v15 workbook, not loaded in this test
         "random tech": (0, 0),
     }
     excel_files = [

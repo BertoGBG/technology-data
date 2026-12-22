@@ -827,6 +827,7 @@ def get_data_DEA(
         "Eletricity input",
         "Heat out",
         "capture rate",
+        "FT Liquids Output, [MWh/MWh Total Input]",  # upstream label; dropping it loses the FT output row
         "FT Liquids Output, MWh/MWh Total Input",
         " - hereof recoverable for district heating [%-points of heat loss]",
         " - hereof recoverable for district heating (%-points of heat loss)",
