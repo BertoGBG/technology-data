@@ -83,7 +83,7 @@ source_dict = {
     "vehicles": "PATHS TO A CLIMATE-NEUTRAL ENERGY SYSTEM The German energy transformation in its social context. https://www.ise.fraunhofer.de/en/publications/studies/paths-to-a-climate-neutral-energy-system.html",
 }
 
-# [DEA-sheet-names]
+# --8<-- [start:DEA-sheet-names]
 dea_sheet_names = {
     "onwind": "20 Onshore turbines",
     "offwind": "21 Offshore turbines",
@@ -164,8 +164,9 @@ dea_sheet_names = {
     "SOEC small": "SOEC 10 MW",
     "gas storage": "150 Underground Storage of Gas",
     "biomethanation": "106 Biomethanation of biogas",
+    "biomethanation GB": "106 Biomethanation of biogas",
 }
-# [DEA-sheet-names]
+# --8<-- [end:DEA-sheet-names]
 
 uncrtnty_lookup = {
     "onwind": "J:K",
@@ -240,6 +241,7 @@ uncrtnty_lookup = {
     "waste CHP CC": "I:J",
     "biochar pyrolysis": "J:K",
     "biomethanation": "J:K",
+    "biomethanation GB": "J:K",
     "AEC small": "I:J",
     "PEMEC small": "I:J",
     "SOEC small": "I:J",
@@ -275,6 +277,8 @@ cost_year_2020 = [
     "Fischer-Tropsch",
     "biomethanation",
     "biomethanation CO2",
+    "biomethanation GB",
+    "biomethanation CO2 GB",
     "AEC small",
     "PEMEC small",
     "SOEC small",
@@ -1060,7 +1064,9 @@ def get_data_DEA(
     if tech_name == "methanol from biogas":
         df = methanol_from_biogas_dea(df)
 
-    if "biomethanation" in tech_name:
+    if tech_name == "biomethanation GB":
+        df = biomethanation_gb_dea(df)
+    elif "biomethanation" in tech_name:
         df = biomethanation_dea(df)
 
     elif tech_name == "central geothermal heat source":
@@ -1078,7 +1084,7 @@ def get_data_DEA(
 
     df_final = pd.DataFrame(index=df.index, columns=years)
 
-    # [RTD-interpolation-example]
+    # --8<-- [start:RTD-interpolation-example]
     for index in df_final.index:
         values = np.interp(
             x=years,
@@ -1086,6 +1092,7 @@ def get_data_DEA(
             fp=df.loc[index, :].values.astype(float),
         )
         df_final.loc[index, :] = values
+    # --8<-- [end:RTD-interpolation-example]
 
     # if year-specific data is missing and not fixed by interpolation fill forward with same values
     df_final = df_final.ffill(axis=1)
@@ -1324,6 +1331,7 @@ def add_co2_intensity(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
     return cost_dataframe
 
 
+# --8<-- [start:add-solar-from-others]
 def add_solar_from_other(years: list, cost_dataframe: pd.DataFrame) -> pd.DataFrame:
     """
     The function adds solar from other sources than DEA (since the lifetime assumed in
@@ -1341,6 +1349,7 @@ def add_solar_from_other(years: list, cost_dataframe: pd.DataFrame) -> pd.DataFr
     pandas.DataFrame
         updated cost dataframe
     """
+    # --8<-- [end:add-solar-from-others]
 
     # solar utility from Vartiaian 2019
     interpolated_data = np.interp(
@@ -1402,7 +1411,7 @@ def add_solar_from_other(years: list, cost_dataframe: pd.DataFrame) -> pd.DataFr
     return cost_dataframe
 
 
-# [add-h2-from-other]
+# --8<-- [start:add-h2-from-other]
 def add_h2_from_other(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
     """
     The function assumes higher efficiency for fuel cell (0.58).
@@ -1423,6 +1432,7 @@ def add_h2_from_other(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
     pandas.DataFrame
         updated cost dataframe
     """
+    # --8<-- [end:add-h2-from-other]
 
     cost_dataframe.loc[("fuel cell", "efficiency"), "value"] = 0.58
     cost_dataframe.loc[("fuel cell", "efficiency"), "source"] = "budischak2013"
@@ -1431,7 +1441,7 @@ def add_h2_from_other(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
     return cost_dataframe
 
 
-# [unify-diw-inflation]
+# --8<-- [start:unify-diw-inflation]
 def unify_diw(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
     """
     The function adds currency year for the DIW costs from 2010.
@@ -1446,6 +1456,7 @@ def unify_diw(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
     pandas.DataFrame
         updated cost dataframe
     """
+    # --8<-- [end:unify-diw-inflation]
 
     cost_dataframe.loc[("PHS", "investment"), "currency_year"] = 2010
     cost_dataframe.loc[("ror", "investment"), "currency_year"] = 2010
@@ -1453,8 +1464,56 @@ def unify_diw(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
 
     return cost_dataframe
 
-def biomethanation_dea(df):
+def biomethanation_dea(df: pd.DataFrame) -> pd.DataFrame:
     """
+    Normalise DEA biomethanation of biogas (4 H2 + CO2 -> CH4 + 2 H2O) to MWh_CH4.
+
+    DEA gives flows per MWh of total input (hydrogen and electricity) and costs
+    per MW of methane produced (note A). Flows are normalised to the methane
+    produced, excluding the biogas methane passing through. The biogas input
+    follows from the CO2 consumption and the biogas composition (note B).
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        DEA data sheet "106 Biomethanation of biogas".
+
+    Returns
+    -------
+    pandas.DataFrame
+        Data with flows per MWh_CH4 produced.
+    """
+    co2_density = 1.98e-3  # t/Nm3
+    ch4_lhv = 35.8 / 3600  # MWh/Nm3
+    ch4_per_co2_biogas = 0.58 / 0.42  # Nm3/Nm3, 58% CH4 and 42% CO2 (note B)
+
+    flows = df.index[df.index.str.contains("Total Input")]
+    methane = df.loc[df.index.str.contains("Methane Output")].astype(float).iloc[0]
+    df.loc[flows] = df.loc[flows].astype(float) / methane
+
+    co2 = df.index[df.index.str.contains("CO2 Consumption")][0]
+    df.loc["Biogas Consumption, [MWh_biogas/MWh_CH4]"] = (
+        df.loc[co2] * ch4_per_co2_biogas * ch4_lhv
+    )
+    df.loc[co2] = df.loc[co2] * co2_density
+
+    units = {
+        "Hydrogen Consumption": "MWh_H2/MWh_CH4",
+        "CO2 Consumption": "t_CO2/MWh_CH4",
+        "Electricity Consumption": "MWh_el/MWh_CH4",
+        "Heat Output": "MWh_th/MWh_CH4",
+        "Methane Output": "MWh_CH4/MWh_CH4",
+    }
+    for label, unit in units.items():
+        old = df.index[df.index.str.startswith(label)][0]
+        df = df.rename(index={old: f"{label}, [{unit}]"})
+    return df.rename(index=lambda x: x.replace("MEUR /MW", "MEUR /MW_CH4"))
+
+
+def biomethanation_gb_dea(df):
+    """
+    GreenBubble formulation of DEA biomethanation, per MW of H2 input (bus0 = H2).
+
     This function does:
     - import DEA data for biomethanation (4H2 + CO2 -> CH4 + 2H2O)
     - recalculates cost and inputs per MW of H2 added (bus 0 is H2)
@@ -2667,6 +2726,7 @@ def order_data(years: list, technology_dataframe: pd.DataFrame) -> pd.DataFrame:
                 | (df.index.str.contains("Water Output"))
                 | (df.index.str.contains("Heat Input"))
                 | (df.index.str.contains("Methane Output"))
+                | (tech_name == "biomethanation")
                 | (df.index == ("Hydrogen"))
             )
             & (
@@ -2693,6 +2753,7 @@ def order_data(years: list, technology_dataframe: pd.DataFrame) -> pd.DataFrame:
                 | df.unit.str.contains("MWh/MWh_H2")
                 | df.unit.str.contains("MWh_th/MWh_H2")
                 | df.unit.str.contains("/MWh_H2")
+                | df.unit.str.contains("/MWh_CH4")
                 | df.unit.str.contains("% MWh_feedstock")
             )
         ].copy()
@@ -2806,8 +2867,21 @@ def order_data(years: list, technology_dataframe: pd.DataFrame) -> pd.DataFrame:
             efficiency_h2["parameter"] = "efficiency"
             clean_df[tech_name] = pd.concat([clean_df[tech_name], efficiency_h2])
 
+        if tech_name == "biomethanation":
+            parameters = {
+                "Hydrogen Consumption": "hydrogen-input",
+                "CO2 Consumption": "carbondioxide-input",
+                "Electricity Consumption": "electricity-input",
+                "Biogas Consumption": "biogas-input",
+                "Heat Output": "heat-output",
+            }
+            for label, parameter in parameters.items():
+                row = efficiency[efficiency.index.str.startswith(label)].copy()
+                row["parameter"] = parameter
+                clean_df[tech_name] = pd.concat([clean_df[tech_name], row])
+
         # check if electric and heat efficiencies are given
-        if any(["Electric" in ind for ind in efficiency.index]) and any(
+        elif any(["Electric" in ind for ind in efficiency.index]) and any(
             ["Heat" in ind for ind in efficiency.index]
         ):
             efficiency_heat = efficiency[efficiency.index.str.contains("Heat")].copy()
@@ -2865,7 +2939,7 @@ def order_data(years: list, technology_dataframe: pd.DataFrame) -> pd.DataFrame:
             electricity_input["parameter"] = "electricity-input"
             clean_df[tech_name] = pd.concat([clean_df[tech_name], electricity_input])
 
-        elif tech_name == "biomethanation":
+        elif tech_name == "biomethanation GB":
             h2_input = efficiency[
                 efficiency.index.str.contains("Hydrogen Input")
             ].copy()
@@ -3351,6 +3425,19 @@ def add_description(
                 ("biochar pyrolysis", parameter), "further description"
             ] += comment
 
+    biomethanation_comments = {
+        "biogas-input": (
+            " from CO2 consumption and biogas with 58% CH4 and 42% CO2 (note B)."
+            " The biogas CH4 passes the reactor: total CH4 output is 1 + biogas-input."
+        ),
+        "carbondioxide-input": " contained in biogas-input.",
+    }
+    if "biomethanation" in technology_dataframe.index:
+        for parameter, comment in biomethanation_comments.items():
+            technology_dataframe.loc[
+                ("biomethanation", parameter), "further description"
+            ] += comment
+
     return technology_dataframe
 
 
@@ -3497,7 +3584,7 @@ def add_carbon_capture(
     return new_technology_dataframe
 
 
-def add_biomethanation_CO2(
+def add_biomethanation_co2_gb(
     years: list,
     sheet_names_dict: dict,
     new_technology_dataframe: pd.DataFrame,
@@ -3525,8 +3612,8 @@ def add_biomethanation_CO2(
         Updated technology data with "perennials gbr".
     """
 
-    tech_name = "biomethanation CO2"
-    base_tech_name = "biomethanation"
+    tech_name = "biomethanation CO2 GB"
+    base_tech_name = "biomethanation GB"
 
     # Physical constants (DEA "106 Biomethanation of biogas" sheet, technology-specific
     # data + note B): biogas = 58% CH4 / 42% CO2 by volume.
@@ -3594,9 +3681,52 @@ def add_biomethanation_CO2(
     return new_technology_dataframe
 
 
+def add_biomethanation_co2(
+    years: list,
+    technology_dataframe: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Add biomethanation of pure CO2, derived from biomethanation of biogas.
+
+    Flows per MWh_CH4 produced are the same; only the biogas input is dropped.
+    The investment scales with the total inlet gas volume flow (H2 plus CO2
+    instead of H2 plus biogas), since the residence time of the gas sets the
+    reactor size.
+
+    Parameters
+    ----------
+    years : list
+        Years for which a cost assumption is provided (e.g. [2020, 2025, ...]).
+    technology_dataframe : pandas.DataFrame
+        Technology data including "biomethanation".
+
+    Returns
+    -------
+    pandas.DataFrame
+        Technology data including "biomethanation CO2".
+    """
+    base = technology_dataframe.loc["biomethanation"]
+    h2_flow = base.loc["hydrogen-input", years] / (0.09 * 33.3e-3)  # Nm3/MWh_CH4
+    co2_flow = base.loc["carbondioxide-input", years] / 1.98e-3  # Nm3/MWh_CH4
+    biogas_flow = co2_flow / 0.42  # Nm3/MWh_CH4, 42% CO2 in biogas
+    inlet_flow_ratio = (h2_flow + co2_flow) / (h2_flow + biogas_flow)
+
+    new = base.drop("biogas-input").copy()
+    new.loc["carbondioxide-input", "further description"] = new.loc[
+        "carbondioxide-input", "further description"
+    ].removesuffix(" contained in biogas-input.")
+    new.loc["investment", years] = new.loc["investment", years] * inlet_flow_ratio
+    new.loc["investment", "further description"] = (
+        "Scaled from biomethanation by the inlet gas volume flow, (H2 + CO2) / (H2 + biogas)."
+    )
+    new.index = pd.MultiIndex.from_product(
+        [["biomethanation CO2"], new.index], names=technology_dataframe.index.names
+    )
+    return pd.concat([technology_dataframe, new])
+
+
 def add_perennials_refining(
     years: list,
-    sheet_names_dict: dict,
     new_technology_dataframe: pd.DataFrame,
 ) -> pd.DataFrame:
     """
@@ -3609,9 +3739,6 @@ def add_perennials_refining(
     ----------
     years : list
         Years for which a cost assumption is provided (e.g. [2020, 2025, ...]).
-    sheet_names_dict : dict
-        Dictionary having the technology name as keys and source/sheet references as values.
-        (Used for "further description" to match repository conventions.)
     new_technology_dataframe : pandas.DataFrame
         DataFrame to be filled/updated with the new technology data.
 
@@ -3623,55 +3750,28 @@ def add_perennials_refining(
 
     tech_name = "perennials refining"
 
-    # References (store also in "source" below)
-    source_r1 = "Andrade, Ambye-Jensen: Process Integration and Techno-Economic Assessment of a Green Biorefinery Demonstration Scale Platform for Leaf Protein Production (2022), https://doi.org/10.1016/B978-0-323-95879-0.50147-8"
+    source_r1 = "Andrade and Ambye-Jensen (2022), Process Integration and Techno-Economic Assessment of a Green Biorefinery Demonstration Scale Platform for Leaf Protein Production, https://doi.org/10.1016/B978-0-323-95879-0.50147-8"
 
-    # --- Constants ---
     LHV_ch4 = 50 / 3.6  # MWh/t_CH4
+    operating_hours = 4200  # h/a, Section 2.3
+    perennials_input_flow = 40 * 0.18  # t_DM/h, 40 t/h at 18% DM, Table 2
+    protein_output_flow = 1.4  # t/h, Table 2
+    ch4_mass_share = 0.593 * 16.04 / (0.593 * 16.04 + 0.405 * 44.01)  # Table 3
+    biogas_output_flow = 0.29 * ch4_mass_share * LHV_ch4  # MW_CH4, Table 2
+    electricity_input_flow = 7.33 / 100 * perennials_input_flow  # MW
 
-    # R1 reports CAPEX/OPEX in USD; convert to EUR using the ECB 2020 annual
-    # average reference rate (1 EUR = 1.1422 USD).
-    usd_to_eur_2020 = 1 / 1.1422
+    usd_per_eur = 1.1422  # ECB 2020 average
 
-    # --- Mass & energy balance assumptions (R1) ---
-    DM_perennials = 0.18  # dry matter content (t_DM / t_wet)
-    ch4_mass_fraction_in_biogas = (
-        0.348  # mass fraction CH4 in biogas (check definition in R1)
-    )
-    flh_y = 4200  # full-load hours per year (green crops harvest May–Oct)
+    # Table 4: fixed capital investment, excl. working capital
+    investment = 7.24e6 / usd_per_eur / perennials_input_flow
+    FOM = 0.45e6 / 7.24e6 * 100  # labour and maintenance
 
-    perennials_input_flow = 40 * DM_perennials  # t_DM/h
-    perennials_input_annual = perennials_input_flow * flh_y  # t_DM/y
+    protein_price = 535  # USD/t, non-GMO soybean meal, Section 2.3
+    perennial_cost = 4.72e6 / (perennials_input_flow * operating_hours)  # Table 4
+    VOM = (
+        perennial_cost - protein_price * protein_output_flow / perennials_input_flow
+    ) / usd_per_eur
 
-    protein_output_flow = 1.4  # t_DM/h (protein concentrate on DM basis)
-    protein_output_annual = protein_output_flow * flh_y  # t_DM/y
-
-    # (t_biogas/h) * (mass fraction CH4) * (MWh/t_CH4)
-    biogas_output_flow = 0.29 * ch4_mass_fraction_in_biogas * LHV_ch4  # MW_CH4
-
-    # electricity input
-    electricity_input_flow = 7.33 / 100 * perennials_input_flow
-
-    # --- CAPEX ---
-    # Biogas plant is excluded, as PyPSA-Eur charges it in "biogas to gas".
-    # GBR investment from R1 Table 4 (Fixed Capital Investment, USD),
-    # converted to EUR, divided by input capacity (tDM/h)
-    investment = (7.24e6 * usd_to_eur_2020) / (40 * DM_perennials)
-
-    # --- OPEX / VOM ---
-    protein_price = 535 * usd_to_eur_2020  # EUR/t (R1, USD converted)
-    perennial_cost = 130 * usd_to_eur_2020  # EUR/tDM (R1, USD converted)
-
-    # EUR/tDM: cost of perennials - revenue from protein
-    VOM = perennial_cost - protein_price * (
-        protein_output_annual / perennials_input_annual
-    )
-
-    # "labor and maintenance" (USD/year, R1 Table 4) relative to the fixed
-    # capital investment (USD, R1 Table 4)
-    FOM = 0.45e6 / 7.24e6 * 100  # %/year
-
-    # --- Write to dataframe (match repo conventions) ---
     new_technology_dataframe.loc[(tech_name, "investment"), years] = investment
     new_technology_dataframe.loc[(tech_name, "investment"), "unit"] = "EUR/(t_DM/h)"
     new_technology_dataframe.loc[(tech_name, "investment"), "currency_year"] = 2020
@@ -3696,29 +3796,27 @@ def add_perennials_refining(
     new_technology_dataframe.loc[(tech_name, "electricity-input"), years] = (
         electricity_input_flow / perennials_input_flow
     )
-    new_technology_dataframe.loc[(tech_name, "electricity-input"), "unit"] = (
-        "MWh/t_DM"  # verify!
-    )
+    new_technology_dataframe.loc[(tech_name, "electricity-input"), "unit"] = "MWh/t_DM"
 
-    # Metadata (apply to whole tech row, like add_carbon_capture)
     new_technology_dataframe.loc[tech_name, "source"] = source_r1
     new_technology_dataframe.loc[tech_name, "further description"] = (
         "DM: dry matter of perennial crops."
     )
 
-    # Per-variable descriptions (optional but often nice)
     new_technology_dataframe.loc[(tech_name, "investment"), "further description"] = (
-        "DM: dry matter of perennial crops. The investment includes the green "
-        "biorefinery plant only, not the biogas plant. Fixed capital investment "
-        "of 7.24 MUSD (Table 4) converted at 1 EUR = 1.1422 USD (ECB 2020)"
+        "DM: dry matter. Fixed capital investment incl. digester, excl. working capital: 7.24 MUSD (Table 4) / 7.2 t_DM/h (40 t/h at 18% DM, Table 2), 1.1422 USD/EUR (ECB 2020)."
     )
     new_technology_dataframe.loc[(tech_name, "VOM"), "further description"] = (
-        "DM: dry matter of perennial crops. Includes purchase of perennials and "
-        "revenue from sales of protein concentrate, USD converted (Tables 2 -4)"
+        "DM: dry matter. Raw material 4.72 MUSD/a (Table 4) at 4200 h/a = 156 USD/t_DM, minus protein sales 535 USD/t x 1.4 t/h / 7.2 t_DM/h (Table 2). Press cake sales not credited. 1.1422 USD/EUR."
+    )
+    new_technology_dataframe.loc[
+        (tech_name, "biogas-output"), "further description"
+    ] = "DM: dry matter. Brown juice digestion only: 0.29 t_biogas/h (Table 2), 59.3 mol% CH4 (Table 3)."
+    new_technology_dataframe.loc[(tech_name, "lifetime"), "further description"] = (
+        "Guesstimate."
     )
     new_technology_dataframe.loc[(tech_name, "FOM"), "further description"] = (
-        "Labor and maintenance of 0.45 MUSD/year relative to fixed capital "
-        "investment of 7.24 MUSD, Table 4"
+        "Labour and maintenance 0.45 MUSD/a / 7.24 MUSD (Table 4)."
     )
 
     return new_technology_dataframe
@@ -4318,22 +4416,45 @@ def energy_penalty(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
         "direct firing solid fuels CC",
         "direct firing gas CC",
         "biogas CC",
+        "central gas CHP CC",
+        "central solid biomass CHP powerboost CC",
     ]:
         if "powerboost" in tech_name:
             boiler = "electric boiler steam"
             feedstock = "solid biomass"
             co2_capture = cost_dataframe.loc[(feedstock, "CO2 intensity"), "value"]
+        elif "biogas" in tech_name:
+            boiler = "gas boiler steam"
+            co2_capture = cost_dataframe.loc[(tech_name, "CO2 stored"), "value"]
+            cost_dataframe.loc[(tech_name, "VOM"), "unit"] = "EUR/MWh"
         elif "gas" in tech_name:
             boiler = "gas boiler steam"
             feedstock = "gas"
             co2_capture = cost_dataframe.loc[(feedstock, "CO2 intensity"), "value"]
-        elif "biogas" in tech_name:
-            boiler = "gas boiler steam"
-            co2_capture = cost_dataframe.loc[(tech_name, "CO2 stored"), "value"]
         else:
             boiler = "solid biomass boiler steam"
             feedstock = "solid biomass"
             co2_capture = cost_dataframe.loc[(feedstock, "CO2 intensity"), "value"]
+
+        if "gas CHP" in tech_name:
+            base_tech = "central gas CHP"
+            cost_dataframe.loc[(base_tech, "efficiency-heat"), "value"] = (
+                cost_dataframe.loc[(base_tech, "efficiency"), "value"]
+                / cost_dataframe.loc[(base_tech, "c_b"), "value"]
+            )
+            cost_dataframe.loc[(base_tech, "efficiency-heat"), "source"] = (
+                "Calculated based on electric efficiency and back pressure ratio"
+            )
+            cost_dataframe.loc[(base_tech, "efficiency-heat"), "unit"] = "per unit"
+
+            cost_dataframe.loc[(tech_name, "efficiency-heat"), "value"] = (
+                cost_dataframe.loc[(tech_name, "efficiency"), "value"]
+                / cost_dataframe.loc[(tech_name, "c_b"), "value"]
+            )
+            cost_dataframe.loc[(tech_name, "efficiency-heat"), "source"] = (
+                "Calculated based on electric efficiency and back pressure ratio"
+            )
+            cost_dataframe.loc[(tech_name, "efficiency-heat"), "unit"] = "per unit"
 
         # Scaling biomass input to account for heat demand of carbon capture
         scalingFactor = 1 / (
@@ -4347,46 +4468,44 @@ def energy_penalty(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
             (boiler, "efficiency"), "value"
         ]
         eta_old = cost_dataframe.loc[(tech_name, "efficiency"), "value"]
+        eta_main = eta_old * scalingFactor
 
-        eta_main = (
-            cost_dataframe.loc[(tech_name, "efficiency"), "value"] * scalingFactor
-        )
+        source = f"Combination of {tech_name} and {boiler}"
 
         # Adapting investment share of tech due to steam boiler addition. Investment per MW_el.
         cost_dataframe.loc[(tech_name, "investment"), "value"] = (
             cost_dataframe.loc[(tech_name, "investment"), "value"] * eta_old / eta_main
             + cost_dataframe.loc[(boiler, "investment"), "value"] * eta_steam / eta_main
         )
-        cost_dataframe.loc[(tech_name, "investment"), "source"] = (
-            "Combination of " + tech_name + " and " + boiler
-        )
+        cost_dataframe.loc[(tech_name, "investment"), "source"] = source
         cost_dataframe.loc[(tech_name, "investment"), "further description"] = ""
 
-        if cost_dataframe.loc[(tech_name, "VOM"), "value"]:
-            break
-        else:
+        if (tech_name, "VOM") not in cost_dataframe.index or pd.isna(
+            cost_dataframe.loc[(tech_name, "VOM"), "value"]
+        ):
             cost_dataframe.loc[(tech_name, "VOM"), "value"] = 0.0
+
+        if pd.isna(cost_dataframe.loc[(tech_name, "VOM"), "currency_year"]):
+            cost_dataframe.loc[(tech_name, "VOM"), "currency_year"] = (
+                cost_dataframe.loc[(tech_name, "investment"), "currency_year"]
+            )
 
         cost_dataframe.loc[(tech_name, "VOM"), "value"] = (
             cost_dataframe.loc[(tech_name, "VOM"), "value"] * eta_old / eta_main
             + cost_dataframe.loc[(boiler, "VOM"), "value"] * eta_steam / eta_main
         )
-        cost_dataframe.loc[(tech_name, "VOM"), "source"] = (
-            "Combination of " + tech_name + " and " + boiler
-        )
+        cost_dataframe.loc[(tech_name, "VOM"), "source"] = source
         cost_dataframe.loc[(tech_name, "VOM"), "further description"] = ""
 
         cost_dataframe.loc[(tech_name, "efficiency"), "value"] = eta_main
-        cost_dataframe.loc[(tech_name, "efficiency"), "source"] = (
-            "Combination of " + tech_name + " and " + boiler
-        )
+        cost_dataframe.loc[(tech_name, "efficiency"), "source"] = source
         cost_dataframe.loc[(tech_name, "efficiency"), "further description"] = ""
 
         if "CHP" in tech_name:
             cost_dataframe.loc[(tech_name, "efficiency-heat"), "value"] = (
                 cost_dataframe.loc[(tech_name, "efficiency-heat"), "value"]
                 * scalingFactor
-                + cost_dataframe.loc[("solid biomass", "CO2 intensity"), "value"]
+                + co2_capture
                 * (
                     cost_dataframe.loc[("biomass CHP capture", "heat-output"), "value"]
                     + cost_dataframe.loc[
@@ -4394,25 +4513,10 @@ def energy_penalty(cost_dataframe: pd.DataFrame) -> pd.DataFrame:
                     ]
                 )
             )
-            cost_dataframe.loc[(tech_name, "efficiency-heat"), "source"] = (
-                "Combination of " + tech_name + " and " + boiler
-            )
+            cost_dataframe.loc[(tech_name, "efficiency-heat"), "source"] = source
             cost_dataframe.loc[
                 (tech_name, "efficiency-heat"), "further description"
             ] = ""
-
-        if "biogas CC" in tech_name:
-            cost_dataframe.loc[(tech_name, "VOM"), "value"] = 0
-            cost_dataframe.loc[(tech_name, "VOM"), "unit"] = "EUR/MWh"
-
-        cost_dataframe.loc[(tech_name, "VOM"), "value"] = (
-            cost_dataframe.loc[(tech_name, "VOM"), "value"] * eta_old / eta_main
-            + cost_dataframe.loc[(boiler, "VOM"), "value"] * eta_steam / eta_main
-        )
-        cost_dataframe.loc[(tech_name, "VOM"), "source"] = (
-            "Combination of " + tech_name + " and " + boiler
-        )
-        cost_dataframe.loc[(tech_name, "VOM"), "further description"] = ""
 
     return cost_dataframe
 
@@ -4856,19 +4960,29 @@ def add_energy_storage_database(
         engine="calamine",
     )
     df = df.drop(columns=["ref_size_MW", "EP_ratio_h"])
-    df = df.fillna(df.dtypes.replace({"float64": 0.0, "O": "NULL"}))
+    # Fill by column kind, not dtype name: text columns are "object" in pandas 2 but "str" in pandas 3
+    df = df.fillna({col: 0.0 for col in df.select_dtypes("number").columns}).fillna(
+        "NULL"
+    )
     df.loc[:, "unit"] = df.unit.str.replace("NULL", "per unit")
+    df.loc[(df["parameter"] == "efficiency") & (df["unit"].isna()), "unit"] = "per unit"
 
     # b) Change data to PyPSA format (aggregation of components, units, currency, etc.)
     df = clean_up_units(df, "value")  # base clean up
 
     # rewrite technology to be charger, store, discharger, bidirectional-charger
     df.loc[:, "carrier"] = df.carrier.str.replace("NULL", "")
-    df.loc[:, "carrier"] = df["carrier"].apply(lambda x: x.split("-"))
-    carrier_list_len = df["carrier"].apply(lambda x: len(x))
-    carrier_str_len = df["carrier"].apply(lambda x: len(x[0]))
-    carrier_first_item = df["carrier"].apply(lambda x: x[0])
-    carrier_last_item = df["carrier"].apply(lambda x: x[-1])
+    df["carrier"] = (
+        df["carrier"]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .apply(lambda x: x.split("-") if x else [])
+    )
+    carrier_list_len = df["carrier"].apply(len)
+    carrier_str_len = df["carrier"].apply(lambda x: len(x[0]) if len(x) > 0 else 0)
+    carrier_first_item = df["carrier"].apply(lambda x: x[0] if len(x) > 0 else "")
+    carrier_last_item = df["carrier"].apply(lambda x: x[-1] if len(x) > 0 else "")
     bicharger_filter = carrier_list_len == 3
     charger_filter = (carrier_list_len == 2) & (carrier_first_item == "elec")
     discharger_filter = (carrier_list_len == 2) & (carrier_last_item == "elec")
@@ -4989,7 +5103,8 @@ def add_energy_storage_database(
                     or tech_name == "Pumped-Heat-store"
                 ):
                     x1 = pd.concat(
-                        [x, pd.DataFrame(other_segments_points)], ignore_index=True
+                        [x.reset_index(drop=True), pd.Series(other_segments_points)],
+                        ignore_index=True,
                     )
                     y1 = y
                     factor = 5
@@ -5002,7 +5117,7 @@ def add_energy_storage_database(
                             number_of_terms=i + 1,
                         )
                         y1 = pd.concat(
-                            [y1, pd.DataFrame([cost_at_year])], ignore_index=True
+                            [y1, pd.Series([cost_at_year])], ignore_index=True
                         )
                     f = interpolate.interp1d(
                         x1.squeeze(),
@@ -5012,7 +5127,8 @@ def add_energy_storage_database(
                     )
                 elif tech_name == "Hydrogen-charger":
                     x2 = pd.concat(
-                        [x, pd.DataFrame(other_segments_points)], ignore_index=True
+                        [x.reset_index(drop=True), pd.Series(other_segments_points)],
+                        ignore_index=True,
                     )
                     y2 = y
                     factor = 6.5
@@ -5023,7 +5139,7 @@ def add_energy_storage_database(
                             number_of_terms=i + 1,
                         )
                         y2 = pd.concat(
-                            [y2, pd.DataFrame([cost_at_year])], ignore_index=True
+                            [y2, pd.Series([cost_at_year])], ignore_index=True
                         )
                     f = interpolate.interp1d(
                         x2.squeeze(),
@@ -5033,7 +5149,8 @@ def add_energy_storage_database(
                     )
                 else:
                     x3 = pd.concat(
-                        [x, pd.DataFrame(other_segments_points)], ignore_index=True
+                        [x.reset_index(drop=True), pd.Series(other_segments_points)],
+                        ignore_index=True,
                     )
                     y3 = y
                     factor = 2
@@ -5044,7 +5161,7 @@ def add_energy_storage_database(
                             number_of_terms=i + 1,
                         )
                         y3 = pd.concat(
-                            [y3, pd.DataFrame([cost_at_year])], ignore_index=True
+                            [y3, pd.Series([cost_at_year])], ignore_index=True
                         )
                     f = interpolate.interp1d(
                         x3.squeeze(),
@@ -5090,7 +5207,10 @@ def add_energy_storage_database(
                 df = pd.concat([df, df_new], ignore_index=True)
 
     # d) Combine metadata and add to cost database
+    df["source"] = df["source"].fillna("").astype(str)
+    df["reference"] = df["reference"].fillna("").astype(str)
     df.loc[:, "source"] = df["source"] + ", " + df["reference"]
+    df["note"] = df["note"].fillna("NULL").astype(str)
     for i in df.index:
         df.loc[i, "further description"] = str(
             {
@@ -5163,10 +5283,12 @@ if __name__ == "__main__":
     data = convert_units(years_list, data)
     # add carbon capture
     data = add_carbon_capture(years_list, dea_sheet_names, data, tech_data)
-    # add biomethanation from pure CO2
-    data = add_biomethanation_CO2(years_list, dea_sheet_names, data, data)
     # add perennials and green biorefining
-    data = add_perennials_refining(years_list, dea_sheet_names, data)
+    data = add_perennials_refining(years_list, data)
+    # add biomethanation from pure CO2
+    data = add_biomethanation_co2(years_list, data)
+    # GreenBubble formulation (per MW H2): biomethanation GB, biomethanation CO2 GB
+    data = add_biomethanation_co2_gb(years_list, dea_sheet_names, data, data)
 
     # adjust for inflation
     for x in data.index.get_level_values("technology"):
@@ -5236,11 +5358,12 @@ if __name__ == "__main__":
 
     data.index.names = ["technology", "parameter"]
     # %% (3) ------ add additional sources and save cost as csv ------------------
-    # [RTD-target-multiindex-df]
+    # --8<-- [start:RTD-target-multiindex-df]
     for year in years_list:
         costs = data[
             [year, "unit", "source", "further description", "currency_year"]
         ].rename(columns={year: "value"})
+        # --8<-- [end:RTD-target-multiindex-df]
         costs["value"] = costs["value"].astype(float)
 
         # biomass is differentiated by biomass CHP and HOP
@@ -5337,8 +5460,10 @@ if __name__ == "__main__":
         # biochar pyrolysis investment/FOM/VOM are already given in eur_year
         # EUR (not the DEA-catalogue-wide 2020 EUR assumed via cost_year_2020),
         # so it is exempted from inflation adjustment entirely
-        techs = costs_tot.index.get_level_values(0).unique().drop(
-            "biochar pyrolysis", errors="ignore"
+        techs = (
+            costs_tot.index.get_level_values(0)
+            .unique()
+            .drop("biochar pyrolysis", errors="ignore")
         )
         costs_tot["currency_year"] = costs_tot.currency_year.astype(float)
         costs_tot = adjust_for_inflation(
