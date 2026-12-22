@@ -291,7 +291,9 @@ def adjust_for_inflation(
         lambda x: get_factor(inflation_rate, x, eur_year)
     )
 
-    paras = ["investment", "VOM", "fuel"]
+    # money-valued parameters converted to eur_year; "pelletizing cost" and
+    # "commodity" are per-unit prices like VOM and fuel
+    paras = ["investment", "VOM", "fuel", "pelletizing cost", "commodity"]
 
     if usa_costs_flag:
         filter_i = costs.technology.isin(techs) & costs.parameter.isin(paras)
